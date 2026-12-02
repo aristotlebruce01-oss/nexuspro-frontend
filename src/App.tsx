@@ -110,6 +110,7 @@ export default function App() {
 
   const [activeMarketMatchId, setActiveMarketMatchId] = useState<string | null>(null);
   const pushedMatchHistoryRef = useRef<boolean>(false);
+  const depositIdempotencyKeyRef = useRef<string | null>(null);
   const [isWalletOpen, setIsWalletOpen] = useState(false);
   const [walletInitialTab, setWalletInitialTab] = useState<'deposit' | 'withdraw'>('deposit');
   const [myBetsInitialTab, setMyBetsInitialTab] = useState<'open' | 'history'>('open');
@@ -1166,16 +1167,33 @@ export default function App() {
 
     try {
       if (type === 'deposit') {
+        const storageKey = `nexuspro_shinobipay_attempt_${currentUser.id}`;
+        let depositIdempotencyKey = depositIdempotencyKeyRef.current;
+        if (!depositIdempotencyKey) {
+          try {
+            depositIdempotencyKey = window.localStorage.getItem(storageKey);
+          } catch { /* local storage may be disabled */ }
+        }
+        if (!depositIdempotencyKey) {
+          depositIdempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+            ? crypto.randomUUID()
+            : `np-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        }
+        depositIdempotencyKeyRef.current = depositIdempotencyKey;
+        try { window.localStorage.setItem(storageKey, depositIdempotencyKey); } catch { /* best effort */ }
+
         const res = await apiRequest<{
           deposit: { providerReference?: string };
           transaction?: WalletTransaction;
           user: AuthUser;
           status: string;
           message?: string;
+          checkoutUrl?: string;
+          paymentIntentId?: string;
         }>('/api/deposits', {
           method: 'POST',
           token: authToken,
-          body: { amount, methodLabel, phoneOrRef, currency },
+          body: { amount, methodLabel, phoneOrRef, currency, idempotencyKey: depositIdempotencyKey },
         });
         setCurrentUser(res.user);
         setBalance(res.user.balance);
@@ -1185,11 +1203,23 @@ export default function App() {
             ...prev.filter((t) => t.id !== res.transaction!.id),
           ]);
         }
+        if (res.checkoutUrl) {
+          depositIdempotencyKeyRef.current = null;
+          try { window.localStorage.removeItem(storageKey); } catch { /* best effort */ }
+          // The hosted checkout handles the customer-facing MoMo/card action.
+          // Wallet credit still happens only after the signed server webhook.
+          window.location.assign(res.checkoutUrl);
+          return { ok: true, message: 'Opening ShinobiPay secure checkout…' };
+        }
+        if (res.status !== 'unknown') {
+          depositIdempotencyKeyRef.current = null;
+          try { window.localStorage.removeItem(storageKey); } catch { /* best effort */ }
+        }
         return {
           ok: true,
           message:
             res.message ||
-            `Deposit initiated (${res.deposit?.providerReference ?? phoneOrRef}). Pending verified payment provider confirmation.`,
+            `Deposit initiated (${res.deposit?.providerReference ?? phoneOrRef}). Awaiting ShinobiPay confirmation.`,
         };
       }
 
@@ -1226,6 +1256,11 @@ export default function App() {
         message: `Withdrew ${formatMoney(amount, currency)} to ${phoneOrRef}.`,
       };
     } catch (err) {
+      if (type === 'deposit' && currentUser &&
+          !(err instanceof Error && err.message.startsWith('Unable to reach the server'))) {
+        depositIdempotencyKeyRef.current = null;
+        try { window.localStorage.removeItem(`nexuspro_shinobipay_attempt_${currentUser.id}`); } catch { /* best effort */ }
+      }
       return {
         ok: false,
         message:

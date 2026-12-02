@@ -12,6 +12,7 @@ export async function apiRequest<T>(
     method?: string;
     token?: string | null;
     body?: unknown;
+    headers?: Record<string, string>;
   } = {}
 ): Promise<T> {
   const headers: Record<string, string> = {
@@ -21,6 +22,7 @@ export async function apiRequest<T>(
   if (options.token) {
     headers.Authorization = `Bearer ${options.token}`;
   }
+  if (options.headers) Object.assign(headers, options.headers);
 
   let res: Response;
   try {
