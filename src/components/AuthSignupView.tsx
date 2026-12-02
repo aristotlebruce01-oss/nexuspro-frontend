@@ -37,12 +37,11 @@ export const AuthSignupView: React.FC<AuthSignupViewProps> = ({
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [referralCode, setReferralCode] = useState(lockedReferralCode ?? '');
   const [referralCheck, setReferralCheck] = useState<{
     checked: boolean;
     valid: boolean;
-    referrerName?: string;
-    referrerRole?: string;
   }>({ checked: false, valid: false });
 
   const [loading, setLoading] = useState(false);
@@ -69,15 +68,11 @@ export const AuthSignupView: React.FC<AuthSignupViewProps> = ({
       try {
         const res = await apiRequest<{
           valid: boolean;
-          referrerName?: string;
-          referrerRole?: string;
         }>(`/api/auth/verify-referral?code=${encodeURIComponent(code)}`);
         if (!cancelled) {
           setReferralCheck({
             checked: true,
             valid: res.valid,
-            referrerName: res.referrerName,
-            referrerRole: res.referrerRole,
           });
         }
       } catch {
@@ -94,6 +89,10 @@ export const AuthSignupView: React.FC<AuthSignupViewProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (mode === 'signup' && password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
     setLoading(true);
 
     try {
@@ -123,6 +122,7 @@ export const AuthSignupView: React.FC<AuthSignupViewProps> = ({
             phone,
             email,
             password,
+            confirmPassword,
             referralCode: finalCode,
             currency,
           },
@@ -303,6 +303,23 @@ export const AuthSignupView: React.FC<AuthSignupViewProps> = ({
           </div>
 
           {mode === 'signup' && (
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Confirm Password
+              </label>
+              <input
+                type="password"
+                required
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter your password"
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-900 focus:border-[#006B8F] focus:outline-none dark:border-white/10 dark:bg-[#0B0F17] dark:text-white"
+              />
+            </div>
+          )}
+
+          {mode === 'signup' && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
@@ -350,10 +367,7 @@ export const AuthSignupView: React.FC<AuthSignupViewProps> = ({
                   {referralCheck.valid ? (
                     <>
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        Verified {referralCheck.referrerRole === 'admin' ? 'Admin' : 'Sub-Admin'}:{' '}
-                        {referralCheck.referrerName}
-                      </span>
+                      <span>Referral code verified</span>
                     </>
                   ) : (
                     <span>Referral code not recognized. Ask an Admin or Sub-Admin for a valid code.</span>

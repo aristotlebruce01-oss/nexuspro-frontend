@@ -91,3 +91,13 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Prevent iOS Safari's automatic focus zoom across every form and modal. */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea,
+  [contenteditable="true"] {
+    font-size: 16px !important;
+  }
+}

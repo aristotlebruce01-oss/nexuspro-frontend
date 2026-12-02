@@ -65,6 +65,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   firstDepositBonusEligible = false,
 }) => {
   const [tab, setTab] = useState<'deposit' | 'withdraw'>(initialTab);
+  const [showClearanceGate, setShowClearanceGate] = useState(false);
   const [provider, setProvider] = useState<PaymentMethodId>('mtn_momo');
   const [phone, setPhone] = useState('024 555 0192');
   const [amount, setAmount] = useState(String(cashierSettings.minDeposit));
@@ -130,6 +131,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
       setStatus({
         ok: false,
         message: `Minimum ${tab === 'deposit' ? 'deposit' : 'withdrawal'} is ${formatMoney(activeMin, currency)}.`,
+      });
+      return;
+    }
+
+    if (tab === 'withdraw' && !isStaff && withdrawalClearanceStep < 3) {
+      setShowClearanceGate(true);
+      setStatus({
+        ok: false,
+        message: `Complete withdrawal verification Step ${withdrawalClearanceStep + 1}/3 first.`,
       });
       return;
     }
@@ -260,9 +270,15 @@ export const WalletModal: React.FC<WalletModalProps> = ({
             </div>
           )}
 
-          {/* 3-Step Sequential Withdrawal Verification Progress (standard users only; staff skip gate silently) */}
-          {tab === 'withdraw' && !isStaff && (
-            <div className="rounded-xl border border-amber-400/35 bg-amber-50/70 p-3.5 space-y-2.5 dark:border-amber-400/25 dark:bg-amber-500/10">
+          {/* Show the withdrawal verification gate only after the user submits a valid withdrawal request. */}
+          {tab === 'withdraw' && !isStaff && showClearanceGate && (
+            <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+              <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl border border-amber-400/35 bg-white p-4 shadow-2xl dark:border-amber-400/25 dark:bg-[#121824]">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">Withdrawal Verification</h3>
+                  <button type="button" onClick={() => setShowClearanceGate(false)} className="rounded-lg px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10">Close</button>
+                </div>
+                <div className="rounded-xl border border-amber-400/35 bg-amber-50/70 p-3.5 space-y-2.5 dark:border-amber-400/25 dark:bg-amber-500/10">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-slate-900 dark:text-white">
                   3-Stage Withdrawal Deposit Verification ({withdrawalClearanceStep}/3)
@@ -341,7 +357,9 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                     </div>
                   );
                 })}
+                </div>
               </div>
+            </div>
             </div>
           )}
 
@@ -438,9 +456,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                 ? 'Processing...'
                 : tab === 'deposit'
                   ? `Confirm ${selectedProvider.label} Deposit`
-                  : !isStaff && withdrawalClearanceStep < 3
-                    ? `Complete Step ${withdrawalClearanceStep + 1}/3 Deposit First`
-                    : `Withdraw via ${selectedProvider.label}`}
+                  : `Withdraw via ${selectedProvider.label}`}
             </button>
           </form>
 

@@ -55,6 +55,7 @@ import {
 import { ensureMatchMarkets } from './utils/sportyMarkets';
 
 const STORAGE_KEY = 'nexuspro_state_v1';
+const AUTH_TOKEN_STORAGE_KEY = 'nexuspro_auth_token_v1';
 
 interface PersistedState {
   currency: CurrencyCode;
@@ -164,6 +165,40 @@ export default function App() {
     isStaff: boolean;
   }>({ token: authToken, user: currentUser, walletMode, isStaff });
   authSessionRef.current = { token: authToken, user: currentUser, walletMode, isStaff };
+
+  // Restore the signed-in session after a page refresh; the server remains the source of truth.
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      const savedToken = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY);
+      if (!savedToken) return;
+      setAuthToken(savedToken);
+      apiRequest<{ user: AuthUser }>('/api/auth/me', { token: savedToken })
+        .then(({ user }) => {
+          if (cancelled) return;
+          setCurrentUser(user);
+          setBalance(user.balance);
+          setCurrency(user.currency);
+          setLocalClearanceStep(user.withdrawalClearanceStep ?? 0);
+          setLocalFirstDepositBonusClaimed(Boolean(user.firstDepositBonusClaimed));
+          setWalletMode('real');
+          setActiveTab(
+            user.role === 'super_admin' || user.role === 'admin' || user.role === 'sub_admin'
+              ? 'admin'
+              : 'home'
+          );
+          refreshAuthenticatedState(savedToken);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY);
+          setAuthToken(null);
+        });
+    } catch {
+      // Private browsing or disabled storage: keep normal sign-in available.
+    }
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -1481,6 +1516,7 @@ export default function App() {
   };
 
   const handleAuthSuccess = (user: AuthUser, token: string) => {
+    try { window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, token); } catch { /* storage may be disabled */ }
     setAuthToken(token);
     setCurrentUser(user);
     setBalance(user.balance);
@@ -1513,6 +1549,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    try { window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY); } catch { /* storage may be disabled */ }
     setAuthToken(null);
     setCurrentUser(null);
     setBalance(0);

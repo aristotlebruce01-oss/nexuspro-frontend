@@ -57,9 +57,9 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex items-center gap-2 whitespace-nowrap shrink-0">
             <button
               type="button"
-              onClick={() => onSelectTab(activeTab === 'admin' ? 'home' : 'admin')}
-              title="Admin Dashboard"
-              aria-label="Open Admin Dashboard"
+              onClick={() => onSelectTab('home')}
+              title="NexusPro Home"
+              aria-label="Go to Home"
               className={`flex h-7 w-7 items-center justify-center rounded-lg font-display text-sm font-extrabold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00B4D8] ${
                 activeTab === 'admin'
                   ? 'bg-white text-[#061826] ring-2 ring-[#00B4D8]'
@@ -88,7 +88,7 @@ export const Header: React.FC<HeaderProps> = ({
               {isSearchOpen ? <X className="h-4.5 w-4.5" /> : <Search className="h-4.5 w-4.5" />}
             </button>
 
-            <PWAInstallButton />
+            {!isAuthenticated && <PWAInstallButton />}
 
             <button
               type="button"
@@ -127,7 +127,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   type="button"
                   onClick={onOpenWallet}
-                  className="flex h-9 items-center justify-center rounded-lg bg-[#00B4D8] px-3.5 text-xs font-extrabold text-[#061826] transition-colors hover:bg-[#22C7E8] whitespace-nowrap shrink-0 cursor-pointer"
+                  className="relative right-1 flex h-9 items-center justify-center rounded-lg bg-[#00B4D8] px-3.5 text-xs font-extrabold text-[#061826] transition-colors hover:bg-[#22C7E8] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Deposit
                 </button>

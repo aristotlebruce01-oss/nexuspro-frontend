@@ -168,8 +168,7 @@ export const StaffWithdrawalAlert: React.FC<StaffWithdrawalAlertProps> = ({
             </div>
 
             <p className="mt-2 text-[12.5px] leading-relaxed text-slate-500">
-              Sent instantly to {notice.phoneOrRef}. Admin withdrawals skip the verification gate
-              and the queue.
+              Sent instantly to {notice.phoneOrRef}.
             </p>
 
             <button
