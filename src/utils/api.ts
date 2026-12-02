@@ -3,7 +3,11 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\
 function resolveApiUrl(url: string): string {
   if (/^https?:\/\//i.test(url)) return url;
   const normalizedPath = url.startsWith('/') ? url : `/${url}`;
-  return API_BASE_URL ? `${API_BASE_URL}${normalizedPath}` : normalizedPath;
+  if (API_BASE_URL) return `${API_BASE_URL}${normalizedPath}`;
+  if (import.meta.env.PROD) {
+    throw new Error('The app API URL is not configured. Set VITE_API_BASE_URL in Vercel to your NexusPro Render backend URL, then redeploy the frontend.');
+  }
+  return normalizedPath;
 }
 
 export async function apiRequest<T>(

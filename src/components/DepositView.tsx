@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ArrowLeft, Check, HelpCircle, Smartphone } from 'lucide-react';
 import { CashierSettings, CurrencyCode, PaymentMethodId, WalletTransaction } from '../types/betting';
 import { formatMoney } from '../utils/format';
@@ -99,6 +99,8 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
   const [amountInput, setAmountInput] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
 
   const minDeposit = Math.max(1, cashierSettings.minDeposit);
@@ -128,6 +130,7 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current) return;
     setFeedback(null);
     if (!Number.isFinite(numericAmount) || numericAmount < limits.min) {
       setFeedback({
@@ -144,10 +147,23 @@ export const DepositView: React.FC<DepositViewProps> = ({
       return;
     }
 
-    const res = await onWalletAction('deposit', numericAmount, selectedNetwork.label, `+233 ${phone}`);
-    setFeedback(res);
-    if (res.ok) {
-      setAmountInput('');
+    submitLockRef.current = true;
+    setIsSubmitting(true);
+    setFeedback({ ok: true, message: 'Starting your secure payment… Please keep this page open.' });
+    try {
+      const res = await onWalletAction('deposit', numericAmount, selectedNetwork.label, `+233 ${phone}`);
+      setFeedback(res);
+      if (res.ok && !/being checked|do not retry|awaiting|pending|processing/i.test(res.message)) {
+        setAmountInput('');
+      }
+    } catch (error) {
+      setFeedback({
+        ok: false,
+        message: error instanceof Error ? error.message : 'We could not start your deposit. Please check your connection.',
+      });
+    } finally {
+      submitLockRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -389,13 +405,20 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
             <button
               type="submit"
-              className={`h-12 w-full rounded-xl text-sm font-extrabold transition-colors cursor-pointer ${
-                isValidAmount
-                  ? 'bg-[#00B4D8] text-[#061826] hover:bg-[#22C7E8]'
-                  : 'bg-[#E9EFF4] text-slate-500 hover:bg-[#DDE6EE] dark:bg-white/10 dark:text-slate-400 dark:hover:bg-white/15'
+              disabled={!isValidAmount || isSubmitting}
+              aria-busy={isSubmitting}
+              className={`h-12 w-full rounded-xl text-sm font-extrabold transition-colors ${
+                isValidAmount && !isSubmitting
+                  ? 'bg-[#00B4D8] text-[#061826] hover:bg-[#22C7E8] cursor-pointer'
+                  : 'bg-[#E9EFF4] text-slate-500 cursor-not-allowed dark:bg-white/10 dark:text-slate-400'
               }`}
             >
-              Deposit
+              {isSubmitting ? (
+                <span className="inline-flex items-center justify-center gap-2">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
+                  Connecting securely…
+                </span>
+              ) : 'Deposit'}
             </button>
           </form>
         </section>
