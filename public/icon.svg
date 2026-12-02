@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#00B6D4" />
+      <stop offset="52%" stop-color="#009BB9" />
+      <stop offset="100%" stop-color="#007E9C" />
+    </linearGradient>
+    <linearGradient id="topGloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9EF3FF" stop-opacity="0.72" />
+      <stop offset="35%" stop-color="#4ADCF2" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#009BB9" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="bevelEdge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8DF0FF" stop-opacity="0.9" />
+      <stop offset="25%" stop-color="#00B6D4" stop-opacity="0.25" />
+      <stop offset="82%" stop-color="#00556B" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#003E4F" stop-opacity="0.85" />
+    </linearGradient>
+    <filter id="nShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#003847" flood-opacity="0.35" />
+    </filter>
+  </defs>
+
+  <!-- Full-bleed base gradient (no black corner gaps on iOS / Android masks) -->
+  <rect x="0" y="0" width="512" height="512" fill="url(#bgGrad)" />
+
+  <!-- Subtle glossy top sheen & inner bevel frame matching source tile -->
+  <rect x="10" y="10" width="492" height="492" rx="96" ry="96" fill="url(#topGloss)" stroke="url(#bevelEdge)" stroke-width="10" />
+
+  <!-- Bold geometric white "N" with dark outline matching the uploaded icon -->
+  <path
+    d="M 148 386 L 148 126 L 204 126 L 308 294 L 308 126 L 364 126 L 364 386 L 310 386 L 204 216 L 204 386 Z"
+    fill="#FFFFFF"
+    stroke="#082733"
+    stroke-width="14"
+    stroke-linejoin="miter"
+    filter="url(#nShadow)"
+  />
+</svg>
