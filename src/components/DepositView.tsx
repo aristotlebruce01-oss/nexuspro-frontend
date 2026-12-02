@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, HelpCircle, Smartphone } from 'lucide-react';
 import { CashierSettings, CurrencyCode, PaymentMethodId, WalletTransaction } from '../types/betting';
 import { formatMoney } from '../utils/format';
@@ -14,7 +14,9 @@ interface DepositViewProps {
     amount: number,
     methodLabel: string,
     phoneOrRef: string
-  ) => Promise<{ ok: boolean; message: string }> | { ok: boolean; message: string };
+  ) => Promise<{ ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> }> |
+    { ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> };
+  onVerifyDeposit: (depositId: string) => Promise<{ status: string; message?: string }>;
   transactions: WalletTransaction[];
   onOpenAccountModal: () => void;
   firstDepositBonusEligible?: boolean;
@@ -86,6 +88,7 @@ export const DepositView: React.FC<DepositViewProps> = ({
   onCurrencyChange,
   onBack,
   onWalletAction,
+  onVerifyDeposit,
   transactions,
   onOpenAccountModal,
   firstDepositBonusEligible = false,
@@ -100,8 +103,53 @@ export const DepositView: React.FC<DepositViewProps> = ({
   const [amountInput, setAmountInput] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const submitLockRef = useRef(false);
+  const submitLock = useRef(false);
+  const [pendingPrompt, setPendingPrompt] = useState<{ depositId: string; fallback?: string } | null>(null);
+  const verifyRef = useRef(onVerifyDeposit);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
+
+  useEffect(() => {
+    verifyRef.current = onVerifyDeposit;
+  }, [onVerifyDeposit]);
+
+  useEffect(() => {
+    if (!pendingPrompt) return;
+    let attempts = 0;
+    let stopped = false;
+    const timer = window.setInterval(async () => {
+      if (stopped) return;
+      attempts += 1;
+      try {
+        const result = await verifyRef.current(pendingPrompt.depositId);
+        const status = result.status.toLowerCase();
+        if (status === 'completed' || status === 'succeeded') {
+          stopped = true;
+          window.clearInterval(timer);
+          setPendingPrompt(null);
+          setFeedback({ ok: true, message: 'Payment confirmed. Your wallet has been updated.' });
+        } else if (status === 'failed' || status === 'cancelled' || status === 'canceled') {
+          stopped = true;
+          window.clearInterval(timer);
+          setPendingPrompt(null);
+          setFeedback({ ok: false, message: result.message || 'The payment was not completed. You can start a new deposit.' });
+        } else if (attempts >= 30) {
+          stopped = true;
+          window.clearInterval(timer);
+          setFeedback({ ok: true, message: 'Still waiting for ShinobiPay confirmation. Do not make another payment yet; check your wallet activity shortly.' });
+        }
+      } catch {
+        if (attempts >= 30) {
+          stopped = true;
+          window.clearInterval(timer);
+          setFeedback({ ok: true, message: 'We are still waiting for payment confirmation. Please do not retry until the transaction status is checked.' });
+        }
+      }
+    }, 6000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [pendingPrompt?.depositId]);
 
   const minDeposit = Math.max(1, cashierSettings.minDeposit);
   const maxDeposit = Math.max(minDeposit * 10, DEPOSIT_MAX[currency]);
@@ -130,39 +178,41 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitLockRef.current) return;
+    if (submitLock.current || pendingPrompt) return;
     setFeedback(null);
     if (!Number.isFinite(numericAmount) || numericAmount < limits.min) {
-      setFeedback({
-        ok: false,
-        message: `Minimum deposit is ${formatMoney(limits.min, currency)}.`,
-      });
+      setFeedback({ ok: false, message: `Minimum deposit is ${formatMoney(limits.min, currency)}.` });
       return;
     }
     if (numericAmount > limits.max) {
-      setFeedback({
-        ok: false,
-        message: `Maximum per transaction is ${formatMoney(limits.max, currency)}.`,
-      });
+      setFeedback({ ok: false, message: `Maximum per transaction is ${formatMoney(limits.max, currency)}.` });
       return;
     }
 
-    submitLockRef.current = true;
+    submitLock.current = true;
     setIsSubmitting(true);
-    setFeedback({ ok: true, message: 'Starting your secure payment… Please keep this page open.' });
+    setFeedback({ ok: true, message: 'Connecting securely to ShinobiPay…' });
     try {
       const res = await onWalletAction('deposit', numericAmount, selectedNetwork.label, `+233 ${phone}`);
       setFeedback(res);
-      if (res.ok && !/being checked|do not retry|awaiting|pending|processing/i.test(res.message)) {
+      if (res.ok) {
         setAmountInput('');
+        const actionType = String(res.nextAction?.type ?? '').toLowerCase();
+        if (actionType === 'await_prompt' && res.depositId) {
+          setPendingPrompt({
+            depositId: res.depositId,
+            fallback: typeof res.nextAction?.ussd_fallback === 'string'
+              ? res.nextAction.ussd_fallback
+              : undefined,
+          });
+          setFeedback({
+            ok: true,
+            message: 'Payment request sent. Check your phone and approve the mobile-money prompt.',
+          });
+        }
       }
-    } catch (error) {
-      setFeedback({
-        ok: false,
-        message: error instanceof Error ? error.message : 'We could not start your deposit. Please check your connection.',
-      });
     } finally {
-      submitLockRef.current = false;
+      submitLock.current = false;
       setIsSubmitting(false);
     }
   };
@@ -391,6 +441,20 @@ export const DepositView: React.FC<DepositViewProps> = ({
               </div>
             </div>
 
+            {pendingPrompt && (
+              <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+                <div className="flex items-center gap-2 font-extrabold">
+                  <Smartphone className="h-5 w-5" />
+                  Approve on your phone
+                </div>
+                <p>We have requested your mobile-money approval. Check your phone and enter your MoMo PIN. Keep this screen open while we confirm the payment.</p>
+                {pendingPrompt.fallback && (
+                  <p className="font-semibold">If no prompt arrives, use your network's USSD option: <span className="font-mono">{pendingPrompt.fallback}</span></p>
+                )}
+                <p className="text-xs opacity-80">Your wallet is credited only after ShinobiPay confirms successful payment.</p>
+              </div>
+            )}
+
             {feedback && (
               <div
                 className={`rounded-xl p-3 text-xs font-semibold ${
@@ -405,20 +469,14 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
             <button
               type="submit"
-              disabled={!isValidAmount || isSubmitting}
-              aria-busy={isSubmitting}
-              className={`h-12 w-full rounded-xl text-sm font-extrabold transition-colors ${
-                isValidAmount && !isSubmitting
-                  ? 'bg-[#00B4D8] text-[#061826] hover:bg-[#22C7E8] cursor-pointer'
-                  : 'bg-[#E9EFF4] text-slate-500 cursor-not-allowed dark:bg-white/10 dark:text-slate-400'
+              disabled={isSubmitting || Boolean(pendingPrompt)}
+              className={`h-12 w-full rounded-xl text-sm font-extrabold transition-colors cursor-pointer ${
+                isValidAmount && !isSubmitting && !pendingPrompt
+                  ? 'bg-[#00B4D8] text-[#061826] hover:bg-[#22C7E8]'
+                  : 'bg-[#E9EFF4] text-slate-500 hover:bg-[#DDE6EE] dark:bg-white/10 dark:text-slate-400 dark:hover:bg-white/15'
               }`}
             >
-              {isSubmitting ? (
-                <span className="inline-flex items-center justify-center gap-2">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
-                  Connecting securely…
-                </span>
-              ) : 'Deposit'}
+              {isSubmitting ? 'Connecting…' : pendingPrompt ? 'Awaiting payment approval…' : 'Deposit'}
             </button>
           </form>
         </section>

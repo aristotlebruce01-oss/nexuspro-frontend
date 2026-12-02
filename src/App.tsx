@@ -1122,7 +1122,7 @@ export default function App() {
     amount: number,
     methodLabel: string,
     phoneOrRef: string
-  ): Promise<{ ok: boolean; message: string }> => {
+  ): Promise<{ ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> }> => {
     if (!authToken || !currentUser) {
       return {
         ok: false,
@@ -1183,13 +1183,15 @@ export default function App() {
         try { window.localStorage.setItem(storageKey, depositIdempotencyKey); } catch { /* best effort */ }
 
         const res = await apiRequest<{
-          deposit: { providerReference?: string };
+          deposit: { id: string; providerReference?: string };
           transaction?: WalletTransaction;
           user: AuthUser;
           status: string;
           message?: string;
           checkoutUrl?: string;
           paymentIntentId?: string;
+          nextAction?: Record<string, unknown>;
+          duplicate?: boolean;
         }>('/api/deposits', {
           method: 'POST',
           token: authToken,
@@ -1203,22 +1205,29 @@ export default function App() {
             ...prev.filter((t) => t.id !== res.transaction!.id),
           ]);
         }
-        if (res.checkoutUrl) {
-          depositIdempotencyKeyRef.current = null;
-          try { window.localStorage.removeItem(storageKey); } catch { /* best effort */ }
-          // The hosted checkout handles the customer-facing MoMo/card action.
-          // Wallet credit still happens only after the signed server webhook.
-          window.location.assign(res.checkoutUrl);
-          return { ok: true, message: 'Opening ShinobiPay secure checkout…' };
+        const actionType = String(res.nextAction?.type ?? 'none').toLowerCase();
+        const actionUrl = typeof res.nextAction?.url === 'string' ? res.nextAction.url : '';
+        const requiresHostedStep = actionType === 'redirect' || actionType === 'submit_otp' ||
+          /card|debit|bank/i.test(methodLabel);
+        if (requiresHostedStep) {
+          const destination = actionUrl || res.checkoutUrl;
+          if (destination) {
+            // Keep the idempotency key until provider confirmation. Returning to
+            // the app and retrying will replay this same intent, not create a charge.
+            window.location.assign(destination);
+            return { ok: true, message: 'Opening the secure payment step…', depositId: res.deposit?.id, status: res.status, nextAction: res.nextAction };
+          }
         }
-        if (res.status !== 'unknown') {
+        if (res.status === 'completed' || res.status === 'failed') {
           depositIdempotencyKeyRef.current = null;
           try { window.localStorage.removeItem(storageKey); } catch { /* best effort */ }
         }
         return {
           ok: true,
-          message:
-            res.message ||
+          depositId: res.deposit?.id,
+          status: res.status,
+          nextAction: res.nextAction,
+          message: res.message ||
             `Deposit initiated (${res.deposit?.providerReference ?? phoneOrRef}). Awaiting ShinobiPay confirmation.`,
         };
       }
@@ -1267,6 +1276,39 @@ export default function App() {
           err instanceof Error
             ? err.message
             : `${type === 'deposit' ? 'Deposit' : 'Withdrawal'} failed.`,
+      };
+    }
+  };
+
+  const handleVerifyDeposit = async (depositId: string): Promise<{ status: string; message?: string }> => {
+    if (!authToken) return { status: 'pending', message: 'Sign in to check this payment.' };
+    const storageKey = currentUser ? `nexuspro_shinobipay_attempt_${currentUser.id}` : '';
+    try {
+      const result = await apiRequest<{
+        verified?: boolean;
+        status?: string;
+        message?: string;
+        user?: AuthUser;
+      }>(`/api/deposits/${encodeURIComponent(depositId)}/verify-provider`, {
+        method: 'POST',
+        token: authToken,
+      });
+      const status = String(result.status ?? 'pending').toLowerCase();
+      if (result.user) {
+        setCurrentUser(result.user);
+        setBalance(result.user.balance);
+      }
+      if (status === 'completed' || status === 'failed') {
+        depositIdempotencyKeyRef.current = null;
+        if (storageKey) {
+          try { window.localStorage.removeItem(storageKey); } catch { /* best effort */ }
+        }
+      }
+      return { status, message: result.message };
+    } catch (error) {
+      return {
+        status: 'pending',
+        message: error instanceof Error ? error.message : 'Payment status is still being checked.',
       };
     }
   };
@@ -1808,6 +1850,7 @@ export default function App() {
                 onCurrencyChange={handleCurrencyChange}
                 onBack={() => setActiveTab('home')}
                 onWalletAction={handleWalletAction}
+                onVerifyDeposit={handleVerifyDeposit}
                 transactions={transactions}
                 firstDepositBonusEligible={firstDepositBonusEligible}
                 onOpenAccountModal={() => {

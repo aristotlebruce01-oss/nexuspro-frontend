@@ -1,5 +1,3 @@
-BETTING.TS
-
 export type SportId = 'all' | 'football' | 'basketball' | 'tennis' | 'esports';
 
 export type NavTab = 'home' | 'live' | 'today' | 'tomorrow' | 'boosted' | 'games' | 'mybets' | 'deposit' | 'account' | 'admin' | 'signup';
