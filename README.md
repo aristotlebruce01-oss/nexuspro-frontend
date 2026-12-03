@@ -23,4 +23,4 @@ In development/production, the frontend talks to `/api/*` on the NexusPro backen
 
 
 ## Production deployment (Vercel)
-Set the Vercel Root Directory to `nexuspro-frontend`, Framework Preset to Vite, Build Command to `npm run build`, and Output Directory to `dist`. Configure `VITE_API_BASE_URL` to the public Render backend URL (for example `https://nexuspro-api.onrender.com`, without a trailing slash). This variable is embedded at build time, so redeploy after changing it.
+Set the Vercel Root Directory to `nexuspro-frontend`, Framework Preset to Vite, Build Command to `npm run build`, and Output Directory to `dist`. Configure `VITE_API_BASE_URL` to the public Render backend URL (for example `https://nexuspro-backend-czzz.onrender.com`, without a trailing slash). This variable is embedded at build time, so redeploy after changing it.

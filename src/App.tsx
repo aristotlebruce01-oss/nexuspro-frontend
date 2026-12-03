@@ -40,7 +40,7 @@ import {
   StoredBookingCode,
   WalletTransaction,
 } from './types/betting';
-import { apiRequest } from './utils/api';
+import { apiRequest, ApiRequestError } from './utils/api';
 import { CURRENCY_META, formatMoney } from './utils/format';
 import {
   advanceAllMatchClocks,
@@ -83,9 +83,13 @@ function loadInitialState(): PersistedState {
 
 export default function App() {
   const initial = useMemo(() => loadInitialState(), []);
+  const paymentReturnDepositId = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('payment_result') === '1' ? params.get('deposit_id') : null;
+  }, []);
 
   const [isDark, setIsDark] = useState<boolean>(initial.isDark);
-  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [activeTab, setActiveTab] = useState<NavTab>(paymentReturnDepositId ? 'deposit' : 'home');
   const [matches, setMatches] = useState<MatchEvent[]>([]);
   const [boostedSpecials, setBoostedSpecials] = useState<BoostedSpecial[]>([]);
   const [footballNews, setFootballNews] = useState<NewsArticle[]>([]);
@@ -1122,7 +1126,7 @@ export default function App() {
     amount: number,
     methodLabel: string,
     phoneOrRef: string
-  ): Promise<{ ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> }> => {
+  ): Promise<{ ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown>; retryAfterSeconds?: number }> => {
     if (!authToken || !currentUser) {
       return {
         ok: false,
@@ -1205,18 +1209,15 @@ export default function App() {
             ...prev.filter((t) => t.id !== res.transaction!.id),
           ]);
         }
-        const actionType = String(res.nextAction?.type ?? 'none').toLowerCase();
         const actionUrl = typeof res.nextAction?.url === 'string' ? res.nextAction.url : '';
-        const requiresHostedStep = actionType === 'redirect' || actionType === 'submit_otp' ||
-          /card|debit|bank/i.test(methodLabel);
-        if (requiresHostedStep) {
-          const destination = actionUrl || res.checkoutUrl;
-          if (destination) {
-            // Keep the idempotency key until provider confirmation. Returning to
-            // the app and retrying will replay this same intent, not create a charge.
-            window.location.assign(destination);
-            return { ok: true, message: 'Opening the secure payment step…', depositId: res.deposit?.id, status: res.status, nextAction: res.nextAction };
-          }
+        // Path A: use ShinobiPay's hosted checkout for every payment method.
+        // Do not send a direct handset prompt from the NexusPro page.
+        const destination = res.checkoutUrl || actionUrl;
+        if (destination) {
+          // Keep the idempotency key until server confirmation; a repeated
+          // request must resume the same intent instead of creating a charge.
+          window.location.assign(destination);
+          return { ok: true, message: 'Opening ShinobiPay secure checkout…', depositId: res.deposit?.id, status: res.status, nextAction: res.nextAction };
         }
         if (res.status === 'completed' || res.status === 'failed') {
           depositIdempotencyKeyRef.current = null;
@@ -1265,6 +1266,24 @@ export default function App() {
         message: `Withdrew ${formatMoney(amount, currency)} to ${phoneOrRef}.`,
       };
     } catch (err) {
+      if (type === 'deposit' && err instanceof ApiRequestError &&
+          err.data.errorCode === 'payment_in_progress') {
+        const intentId = typeof err.data.paymentIntentId === 'string' ? err.data.paymentIntentId : '';
+        const credential = typeof err.data.checkoutCredential === 'string' ? err.data.checkoutCredential : '';
+        const suppliedCheckout = typeof err.data.checkoutUrl === 'string' ? err.data.checkoutUrl : '';
+        if (intentId && credential) {
+          const destination = suppliedCheckout ||
+            `https://shinobipay.vercel.app/checkout/${encodeURIComponent(intentId)}?cs=${encodeURIComponent(credential)}`;
+          window.location.assign(destination);
+          return {
+            ok: true,
+            message: 'Returning to your existing ShinobiPay payment. Do not approve another prompt.',
+            depositId: typeof err.data.depositId === 'string' ? err.data.depositId : undefined,
+            status: 'requires_action',
+            nextAction: { type: 'redirect', url: destination },
+          };
+        }
+      }
       if (type === 'deposit' && currentUser &&
           !(err instanceof Error && err.message.startsWith('Unable to reach the server'))) {
         depositIdempotencyKeyRef.current = null;
@@ -1276,6 +1295,9 @@ export default function App() {
           err instanceof Error
             ? err.message
             : `${type === 'deposit' ? 'Deposit' : 'Withdrawal'} failed.`,
+        retryAfterSeconds: err instanceof ApiRequestError && Number.isFinite(Number(err.data.retryAfterSeconds))
+          ? Math.max(0, Number(err.data.retryAfterSeconds))
+          : undefined,
       };
     }
   };
@@ -1851,6 +1873,7 @@ export default function App() {
                 onBack={() => setActiveTab('home')}
                 onWalletAction={handleWalletAction}
                 onVerifyDeposit={handleVerifyDeposit}
+                returnDepositId={paymentReturnDepositId ?? undefined}
                 transactions={transactions}
                 firstDepositBonusEligible={firstDepositBonusEligible}
                 onOpenAccountModal={() => {

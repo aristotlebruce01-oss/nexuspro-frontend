@@ -1,3 +1,15 @@
+export class ApiRequestError extends Error {
+  readonly status: number;
+  readonly data: Record<string, unknown>;
+
+  constructor(message: string, status: number, data: Record<string, unknown>) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.data = data;
+  }
+}
+
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/$/, '');
 
 function resolveApiUrl(url: string): string {
@@ -42,7 +54,7 @@ export async function apiRequest<T>(
 
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    throw new ApiRequestError(data.error || `Request failed (${res.status})`, res.status, data as Record<string, unknown>);
   }
   return data;
 }

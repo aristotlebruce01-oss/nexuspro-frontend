@@ -14,9 +14,10 @@ interface DepositViewProps {
     amount: number,
     methodLabel: string,
     phoneOrRef: string
-  ) => Promise<{ ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> }> |
-    { ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> };
+  ) => Promise<{ ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown>; retryAfterSeconds?: number }> |
+    { ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown>; retryAfterSeconds?: number };
   onVerifyDeposit: (depositId: string) => Promise<{ status: string; message?: string }>;
+  returnDepositId?: string;
   transactions: WalletTransaction[];
   onOpenAccountModal: () => void;
   firstDepositBonusEligible?: boolean;
@@ -51,13 +52,6 @@ const NETWORKS: {
     label: 'AirtelTigo Money',
   },
   {
-    id: 'mpesa',
-    badge: 'M-P',
-    badgeBg: '#0284C7',
-    badgeText: '#FFFFFF',
-    label: 'M-Pesa',
-  },
-  {
     id: 'card',
     badge: 'CARD',
     badgeBg: '#0F172A',
@@ -67,7 +61,7 @@ const NETWORKS: {
 ];
 
 const DEPOSIT_MAX: Record<CurrencyCode, number> = {
-  GHS: 50000,
+  GHS: 5000,
   NGN: 5000000,
   KES: 300000,
   USD: 5000,
@@ -89,6 +83,7 @@ export const DepositView: React.FC<DepositViewProps> = ({
   onBack,
   onWalletAction,
   onVerifyDeposit,
+  returnDepositId,
   transactions,
   onOpenAccountModal,
   firstDepositBonusEligible = false,
@@ -105,12 +100,55 @@ export const DepositView: React.FC<DepositViewProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submitLock = useRef(false);
   const [pendingPrompt, setPendingPrompt] = useState<{ depositId: string; fallback?: string } | null>(null);
+  const [pendingManualCheck, setPendingManualCheck] = useState(false);
   const verifyRef = useRef(onVerifyDeposit);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
+  const [returnPaymentStatus, setReturnPaymentStatus] = useState<{ status: string; message?: string } | null>(null);
+  const [manualReturnCheck, setManualReturnCheck] = useState(false);
+  const [cooldownRemaining, setCooldownRemaining] = useState(0);
 
   useEffect(() => {
     verifyRef.current = onVerifyDeposit;
   }, [onVerifyDeposit]);
+
+  useEffect(() => {
+    if (!returnDepositId) return;
+    let attempts = 0;
+    let stopped = false;
+    setReturnPaymentStatus({ status: 'pending', message: 'We are confirming your payment. Do not pay again.' });
+
+    const checkStatus = async () => {
+      if (stopped) return;
+      attempts += 1;
+      try {
+        const result = await verifyRef.current(returnDepositId);
+        const status = String(result.status || 'pending').toLowerCase();
+        setReturnPaymentStatus({ status, message: result.message });
+        if (status === 'completed' || status === 'succeeded' || status === 'failed') {
+          stopped = true;
+          window.clearInterval(timer);
+          return;
+        }
+      } catch {
+        setReturnPaymentStatus({ status: 'pending', message: 'We are confirming your payment. Do not pay again.' });
+      }
+      if (attempts >= 225) {
+        stopped = true;
+        window.clearInterval(timer);
+        setReturnPaymentStatus({
+          status: 'pending',
+          message: 'Still awaiting confirmation. Please use Check again; do not pay again.',
+        });
+      }
+    };
+
+    const timer = window.setInterval(() => void checkStatus(), 4000);
+    void checkStatus();
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [returnDepositId]);
 
   useEffect(() => {
     if (!pendingPrompt) return;
@@ -126,33 +164,43 @@ export const DepositView: React.FC<DepositViewProps> = ({
           stopped = true;
           window.clearInterval(timer);
           setPendingPrompt(null);
-          setFeedback({ ok: true, message: 'Payment confirmed. Your wallet has been updated.' });
+          setFeedback({ ok: true, message: result.message || 'Payment successful. Your wallet has been updated.' });
         } else if (status === 'failed' || status === 'cancelled' || status === 'canceled') {
           stopped = true;
           window.clearInterval(timer);
           setPendingPrompt(null);
           setFeedback({ ok: false, message: result.message || 'The payment was not completed. You can start a new deposit.' });
-        } else if (attempts >= 30) {
+        } else if (attempts >= 225) {
           stopped = true;
           window.clearInterval(timer);
           setFeedback({ ok: true, message: 'Still waiting for ShinobiPay confirmation. Do not make another payment yet; check your wallet activity shortly.' });
         }
       } catch {
-        if (attempts >= 30) {
+        if (attempts >= 225) {
           stopped = true;
           window.clearInterval(timer);
           setFeedback({ ok: true, message: 'We are still waiting for payment confirmation. Please do not retry until the transaction status is checked.' });
         }
       }
-    }, 6000);
+    }, 4000);
     return () => {
       stopped = true;
       window.clearInterval(timer);
     };
   }, [pendingPrompt?.depositId]);
 
+  useEffect(() => {
+    if (cooldownRemaining <= 0) return;
+    const timer = window.setTimeout(() => {
+      setCooldownRemaining((remaining) => Math.max(0, remaining - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldownRemaining]);
+
   const minDeposit = Math.max(1, cashierSettings.minDeposit);
-  const maxDeposit = Math.max(minDeposit * 10, DEPOSIT_MAX[currency]);
+  const maxDeposit = currency === 'GHS'
+    ? Math.min(5000, Math.max(minDeposit * 10, DEPOSIT_MAX.GHS))
+    : Math.max(minDeposit * 10, DEPOSIT_MAX[currency]);
   const presets = Array.from(
     new Set([
       minDeposit,
@@ -180,6 +228,14 @@ export const DepositView: React.FC<DepositViewProps> = ({
     e.preventDefault();
     if (submitLock.current || pendingPrompt) return;
     setFeedback(null);
+    if (cooldownRemaining > 0) {
+      setFeedback({ ok: false, message: `Please wait ${cooldownRemaining} seconds before trying again.` });
+      return;
+    }
+    if (currency !== 'GHS') {
+      setFeedback({ ok: false, message: 'ShinobiPay deposits are currently available in GHS only.' });
+      return;
+    }
     if (!Number.isFinite(numericAmount) || numericAmount < limits.min) {
       setFeedback({ ok: false, message: `Minimum deposit is ${formatMoney(limits.min, currency)}.` });
       return;
@@ -195,19 +251,17 @@ export const DepositView: React.FC<DepositViewProps> = ({
     try {
       const res = await onWalletAction('deposit', numericAmount, selectedNetwork.label, `+233 ${phone}`);
       setFeedback(res);
+      if (!res.ok && typeof res.retryAfterSeconds === 'number' && res.retryAfterSeconds > 0) {
+        setCooldownRemaining(Math.ceil(res.retryAfterSeconds));
+      }
       if (res.ok) {
         setAmountInput('');
-        const actionType = String(res.nextAction?.type ?? '').toLowerCase();
-        if (actionType === 'await_prompt' && res.depositId) {
-          setPendingPrompt({
-            depositId: res.depositId,
-            fallback: typeof res.nextAction?.ussd_fallback === 'string'
-              ? res.nextAction.ussd_fallback
-              : undefined,
-          });
+        const responseStatus = String(res.status ?? 'pending').toLowerCase();
+        if (res.depositId && responseStatus !== 'completed' && responseStatus !== 'failed') {
+          setPendingPrompt({ depositId: res.depositId });
           setFeedback({
             ok: true,
-            message: 'Payment request sent. Check your phone and approve the mobile-money prompt.',
+            message: 'We are confirming your payment. Do not pay again.',
           });
         }
       }
@@ -253,6 +307,61 @@ export const DepositView: React.FC<DepositViewProps> = ({
           </div>
         </div>
       </div>
+
+      {returnDepositId && returnPaymentStatus && (
+        <section className={`rounded-2xl border p-4 ${
+          returnPaymentStatus.status === 'completed' || returnPaymentStatus.status === 'succeeded'
+            ? 'border-emerald-400/40 bg-emerald-50 dark:bg-emerald-500/10'
+            : returnPaymentStatus.status === 'failed'
+              ? 'border-rose-400/40 bg-rose-50 dark:bg-rose-500/10'
+              : 'border-amber-400/40 bg-amber-50 dark:bg-amber-500/10'
+        }`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                {returnPaymentStatus.status === 'completed' || returnPaymentStatus.status === 'succeeded'
+                  ? 'Payment successful.'
+                  : returnPaymentStatus.status === 'failed'
+                    ? 'Payment failed.'
+                    : 'Still awaiting confirmation'}
+              </div>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                {returnPaymentStatus.message ||
+                  (returnPaymentStatus.status === 'completed' || returnPaymentStatus.status === 'succeeded'
+                    ? 'Your wallet has been updated.'
+                    : returnPaymentStatus.status === 'failed'
+                      ? 'You were not charged.'
+                      : 'We are confirming your payment. Do not pay again.')}
+              </p>
+            </div>
+            {returnPaymentStatus.status !== 'completed' &&
+              returnPaymentStatus.status !== 'succeeded' &&
+              returnPaymentStatus.status !== 'failed' && (
+                <button
+                  type="button"
+                  disabled={manualReturnCheck}
+                  onClick={async () => {
+                    setManualReturnCheck(true);
+                    try {
+                      const result = await onVerifyDeposit(returnDepositId);
+                      setReturnPaymentStatus({ status: result.status, message: result.message });
+                    } catch {
+                      setReturnPaymentStatus({
+                        status: 'pending',
+                        message: 'We are confirming your payment. Do not pay again.',
+                      });
+                    } finally {
+                      setManualReturnCheck(false);
+                    }
+                  }}
+                  className="rounded-lg bg-[#006B8F] px-3.5 py-2 text-xs font-extrabold text-white disabled:opacity-60"
+                >
+                  {manualReturnCheck ? 'Checking…' : 'Check again'}
+                </button>
+              )}
+          </div>
+        </section>
+      )}
 
       {/* Main 2-Column Responsive Deposit Grid */}
       <div className="grid gap-5 lg:grid-cols-[1.15fr_0.85fr] lg:items-start">
@@ -445,12 +554,36 @@ export const DepositView: React.FC<DepositViewProps> = ({
               <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
                 <div className="flex items-center gap-2 font-extrabold">
                   <Smartphone className="h-5 w-5" />
-                  Approve on your phone
+                  Payment confirmation pending
                 </div>
-                <p>We have requested your mobile-money approval. Check your phone and enter your MoMo PIN. Keep this screen open while we confirm the payment.</p>
-                {pendingPrompt.fallback && (
-                  <p className="font-semibold">If no prompt arrives, use your network's USSD option: <span className="font-mono">{pendingPrompt.fallback}</span></p>
-                )}
+                <p>We are confirming your payment with ShinobiPay. Do not pay again. Keep this screen open while we check the transaction.</p>
+                <button
+                  type="button"
+                  disabled={pendingManualCheck}
+                  onClick={async () => {
+                    setPendingManualCheck(true);
+                    try {
+                      const result = await onVerifyDeposit(pendingPrompt.depositId);
+                      const status = String(result.status || 'pending').toLowerCase();
+                      if (status === 'completed' || status === 'succeeded') {
+                        setPendingPrompt(null);
+                        setFeedback({ ok: true, message: 'Payment successful. Your wallet has been updated.' });
+                      } else if (status === 'failed') {
+                        setPendingPrompt(null);
+                        setFeedback({ ok: false, message: result.message || 'Payment failed. You were not charged.' });
+                      } else {
+                        setFeedback({ ok: true, message: result.message || 'We are confirming your payment. Do not pay again.' });
+                      }
+                    } catch {
+                      setFeedback({ ok: true, message: 'We are confirming your payment. Do not pay again.' });
+                    } finally {
+                      setPendingManualCheck(false);
+                    }
+                  }}
+                  className="rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-extrabold disabled:opacity-60"
+                >
+                  {pendingManualCheck ? 'Checking…' : 'Check again'}
+                </button>
                 <p className="text-xs opacity-80">Your wallet is credited only after ShinobiPay confirms successful payment.</p>
               </div>
             )}
@@ -469,14 +602,14 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
             <button
               type="submit"
-              disabled={isSubmitting || Boolean(pendingPrompt)}
+              disabled={isSubmitting || Boolean(pendingPrompt) || cooldownRemaining > 0}
               className={`h-12 w-full rounded-xl text-sm font-extrabold transition-colors cursor-pointer ${
                 isValidAmount && !isSubmitting && !pendingPrompt
                   ? 'bg-[#00B4D8] text-[#061826] hover:bg-[#22C7E8]'
                   : 'bg-[#E9EFF4] text-slate-500 hover:bg-[#DDE6EE] dark:bg-white/10 dark:text-slate-400 dark:hover:bg-white/15'
               }`}
             >
-              {isSubmitting ? 'Connecting…' : pendingPrompt ? 'Awaiting payment approval…' : 'Deposit'}
+              {isSubmitting ? 'Connecting…' : pendingPrompt ? 'Awaiting confirmation…' : cooldownRemaining > 0 ? `Wait ${cooldownRemaining}s` : 'Deposit'}
             </button>
           </form>
         </section>
