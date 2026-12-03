@@ -20,6 +20,7 @@ interface DepositViewProps {
   transactions: WalletTransaction[];
   onOpenAccountModal: () => void;
   firstDepositBonusEligible?: boolean;
+  registeredPhone?: string;
 }
 
 const NETWORKS: {
@@ -73,6 +74,13 @@ const DEPOSIT_MAX: Record<CurrencyCode, number> = {
   USD: 5000,
 };
 
+function normalizeGhanaPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.startsWith('233')) return digits.slice(3).replace(/^0+/, '');
+  if (digits.startsWith('0')) return digits.slice(1);
+  return digits;
+}
+
 function maskPhone(raw: string): string {
   const cleaned = raw.replace(/\s+/g, '');
   if (cleaned.length <= 5) return cleaned;
@@ -92,10 +100,20 @@ export const DepositView: React.FC<DepositViewProps> = ({
   transactions,
   onOpenAccountModal,
   firstDepositBonusEligible = false,
+  registeredPhone = '',
 }) => {
-  const [phone, setPhone] = useState('551234878');
+  const initialPhone = normalizeGhanaPhone(registeredPhone) || '551234878';
+  const [phone, setPhone] = useState(initialPhone);
   const [isEditingPhone, setIsEditingPhone] = useState(false);
-  const [phoneDraft, setPhoneDraft] = useState('551234878');
+  const [phoneDraft, setPhoneDraft] = useState(initialPhone);
+
+  useEffect(() => {
+    const registered = normalizeGhanaPhone(registeredPhone);
+    if (registered) {
+      setPhone(registered);
+      setPhoneDraft(registered);
+    }
+  }, [registeredPhone]);
 
   const [networkId, setNetworkId] = useState<PaymentMethodId>('mtn_momo');
   const [isChangingNetwork, setIsChangingNetwork] = useState(false);
@@ -211,7 +229,7 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
     submitLock.current = true;
     setIsSubmitting(true);
-    setFeedback({ ok: true, message: 'Connecting securely to ShinobiPay…' });
+    setFeedback(null);
     try {
       const res = await onWalletAction('deposit', numericAmount, selectedNetwork.label, `+233 ${phone}`);
       setFeedback(res);
@@ -517,7 +535,7 @@ export const DepositView: React.FC<DepositViewProps> = ({
                   : 'bg-[#E9EFF4] text-slate-500 hover:bg-[#DDE6EE] dark:bg-white/10 dark:text-slate-400 dark:hover:bg-white/15'
               }`}
             >
-              {isSubmitting ? 'Connecting…' : pendingPrompt ? 'Awaiting payment approval…' : 'Deposit'}
+              {isSubmitting ? 'Processing…' : pendingPrompt ? 'Awaiting payment approval…' : 'Deposit'}
             </button>
           </form>
         </section>

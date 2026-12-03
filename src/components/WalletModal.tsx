@@ -33,6 +33,7 @@ interface WalletModalProps {
   initialTab?: 'deposit' | 'withdraw';
   isStaff?: boolean;
   firstDepositBonusEligible?: boolean;
+  registeredPhone?: string;
 }
 
 const PROVIDERS: { id: PaymentMethodId; label: string; region: string }[] = [
@@ -63,11 +64,12 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   initialTab = 'deposit',
   isStaff = false,
   firstDepositBonusEligible = false,
+  registeredPhone = '',
 }) => {
   const [tab, setTab] = useState<'deposit' | 'withdraw'>(initialTab);
   const [showClearanceGate, setShowClearanceGate] = useState(false);
   const [provider, setProvider] = useState<PaymentMethodId>('mtn_momo');
-  const [phone, setPhone] = useState('024 555 0192');
+  const [phone, setPhone] = useState(registeredPhone);
   const [amount, setAmount] = useState(String(cashierSettings.minDeposit));
   const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,6 +82,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const quickPresets = Array.from(
     new Set([activeMin, Math.round(activeMin * 2), Math.round(activeMin * 5), Math.round(activeMin * 10)])
   );
+
+  useEffect(() => {
+    if (registeredPhone) setPhone(registeredPhone);
+  }, [registeredPhone]);
 
   useEffect(() => {
     if (isOpen) {
@@ -119,6 +125,10 @@ export const WalletModal: React.FC<WalletModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const numeric = Number.parseFloat(amount);
+    if (tab === 'withdraw' && balance <= 0) {
+      setStatus({ ok: false, message: `Your account balance is ${formatMoney(balance, currency)}. Please make a deposit before requesting a withdrawal.` });
+      return;
+    }
     if (!Number.isFinite(numeric) || numeric <= 0) {
       setStatus({ ok: false, message: 'Enter a valid amount.' });
       return;
@@ -388,6 +398,11 @@ export const WalletModal: React.FC<WalletModalProps> = ({
             </div>
           </div>
 
+          {tab === 'withdraw' && balance <= 0 ? (
+            <div className="rounded-xl border border-amber-400/40 bg-amber-50 px-4 py-4 text-sm font-semibold text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-200" role="status">
+              Your account balance is {formatMoney(balance, currency)}. Please make a deposit before requesting a withdrawal.
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-3">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -459,6 +474,7 @@ export const WalletModal: React.FC<WalletModalProps> = ({
                   : `Withdraw via ${selectedProvider.label}`}
             </button>
           </form>
+          )}
 
           {transactions.length > 0 && (
             <div className="border-t border-slate-200 pt-4 dark:border-white/10">

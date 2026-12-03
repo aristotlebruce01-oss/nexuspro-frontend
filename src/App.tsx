@@ -1859,6 +1859,7 @@ export default function App() {
                 onVerifyDeposit={handleVerifyDeposit}
                 transactions={transactions}
                 firstDepositBonusEligible={firstDepositBonusEligible}
+                registeredPhone={currentUser?.phone || (currentUser?.contact && !currentUser.contact.includes('@') ? currentUser.contact : '')}
                 onOpenAccountModal={() => {
                   setWalletInitialTab('withdraw');
                   setIsWalletOpen(true);
@@ -2012,6 +2013,7 @@ export default function App() {
         initialTab={walletInitialTab}
         isStaff={isStaff}
         firstDepositBonusEligible={firstDepositBonusEligible}
+        registeredPhone={currentUser?.phone || (currentUser?.contact && !currentUser.contact.includes('@') ? currentUser.contact : '')}
       />
 
       <InfoModal

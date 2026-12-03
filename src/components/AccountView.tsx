@@ -98,10 +98,6 @@ export const AccountView: React.FC<AccountViewProps> = ({
           <h2 className="mt-4 font-display text-xl font-extrabold text-white">
             Sign in to NexusPro
           </h2>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-            Access your wallet, referral rewards, bet history, or staff operations console. New
-            players register using an Admin or Sub-Admin referral code.
-          </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"

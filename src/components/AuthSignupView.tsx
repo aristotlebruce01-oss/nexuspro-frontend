@@ -162,13 +162,11 @@ export const AuthSignupView: React.FC<AuthSignupViewProps> = ({
                 ? 'Create NexusPro Account'
                 : 'Sign In to NexusPro'}
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {mode === 'claim'
-              ? 'One-time platform owner bootstrap'
-              : mode === 'signup'
-                ? 'Registration requires an Admin or Sub-Admin referral code'
-                : 'Access your betting wallet, tickets, or staff console'}
-          </p>
+          {mode === 'claim' && (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              One-time platform owner bootstrap
+            </p>
+          )}
         </div>
       </div>
 
