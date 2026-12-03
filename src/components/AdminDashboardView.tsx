@@ -520,33 +520,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
-  const handleRecheckDeposit = async (depositId: string) => {
-    if (!authToken || !isAdminOrSuper) return;
-    setRecheckingDepositId(depositId);
-    setErrorMsg(null);
-    try {
-      const result = await apiRequest<{
-        status?: string;
-        message?: string;
-        deposit?: DepositLog;
-      }>(`/api/deposits/${encodeURIComponent(depositId)}/verify-provider`, {
-        method: 'POST',
-        token: authToken,
-      });
-      if (result.deposit) {
-        setDeposits((previous) => previous.map((deposit) =>
-          deposit.id === depositId ? result.deposit! : deposit
-        ));
-      }
-      showToast(result.message || `Payment status: ${result.status || 'pending'}`);
-      await loadConsoleData();
-    } catch (error) {
-      setErrorMsg(error instanceof Error ? error.message : 'Unable to re-check this payment.');
-    } finally {
-      setRecheckingDepositId(null);
-    }
-  };
-
   const handlePurgeDeposits = async () => {
     if (!authToken || !isSuperAdmin) return;
     setErrorMsg(null);
@@ -562,6 +535,27 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       await loadConsoleData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to purge deposit logs.');
+    }
+  };
+
+  const handleShinobiPayRecheck = async (deposit: DepositLog) => {
+    if (!authToken || !isAdminOrSuper || !deposit.providerIntentId || recheckingDepositId) return;
+    setRecheckingDepositId(deposit.id);
+    setErrorMsg(null);
+    try {
+      const result = await apiRequest<{ status: string; deposit?: DepositLog; message?: string }>(
+        `/api/admin/deposits/${encodeURIComponent(deposit.id)}/shinobipay-recheck`,
+        { method: 'POST', token: authToken }
+      );
+      if (result.deposit) {
+        setDeposits((current) => current.map((item) => item.id === deposit.id ? result.deposit! : item));
+      }
+      showToast(result.message || `ShinobiPay status: ${result.status}.`);
+      await loadConsoleData();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to re-check this ShinobiPay payment.');
+    } finally {
+      setRecheckingDepositId(null);
     }
   };
 
@@ -1906,33 +1900,31 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {d.providerReference && <> · Ref: {d.providerReference}</>}
                         {d.providerIntentId && <> · Intent: {d.providerIntentId}</>}
                         {d.providerStatus && <> · Provider: {d.providerStatus}</>}
+                        {d.providerFailureReason && <> · Reason: {d.providerFailureReason}</>}
                         {d.referralCodeUsed && <> · Code: {d.referralCodeUsed}</>}
                       </div>
-                      {d.failureReason && (
-                        <div className="mt-1 max-w-xl text-[11px] text-rose-600 dark:text-rose-300">
-                          Reason: {d.failureReason}
-                        </div>
-                      )}
                     </div>
-                    <div className="flex items-center gap-3 text-right">
-                      {d.status === 'pending' && (
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <div className="font-mono-num font-extrabold text-[#006B8F] dark:text-[#38BDF8]">
+                          +{formatMoney(d.amount, d.currency)}
+                        </div>
+                        {d.status === 'completed' && d.commissionAmount > 0 && (
+                          <div className="text-[10px] font-semibold text-slate-400">
+                            {d.commissionRate >= 0.99 ? 'Admin 100%' : 'Sub-Admin 70%'}:{' '}
+                            {formatMoney(d.commissionAmount, d.currency)}
+                          </div>
+                        )}
+                      </div>
+                      {d.providerIntentId && d.status !== 'completed' && (
                         <button
                           type="button"
-                          disabled={recheckingDepositId === d.id}
-                          onClick={() => void handleRecheckDeposit(d.id)}
-                          className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[10px] font-extrabold text-slate-700 disabled:opacity-60 dark:border-white/15 dark:text-slate-200"
+                          disabled={recheckingDepositId !== null}
+                          onClick={() => void handleShinobiPayRecheck(d)}
+                          className="rounded-lg bg-[#006B8F] px-3 py-2 text-[10px] font-extrabold text-white hover:bg-[#005675] disabled:opacity-50"
                         >
-                          {recheckingDepositId === d.id ? 'Checking…' : 'Re-check'}
+                          {recheckingDepositId === d.id ? 'Checking…' : 'Check Again'}
                         </button>
-                      )}
-                      <div className="font-mono-num font-extrabold text-[#006B8F] dark:text-[#38BDF8]">
-                        +{formatMoney(d.amount, d.currency)}
-                      </div>
-                      {d.status === 'completed' && d.commissionAmount > 0 && (
-                        <div className="text-[10px] font-semibold text-slate-400">
-                          {d.commissionRate >= 0.99 ? 'Admin 100%' : 'Sub-Admin 70%'}:{' '}
-                          {formatMoney(d.commissionAmount, d.currency)}
-                        </div>
                       )}
                     </div>
                   </div>
