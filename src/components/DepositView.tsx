@@ -208,9 +208,16 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
   const handleSavePhone = (e: React.FormEvent) => {
     e.preventDefault();
-    if (phoneDraft.trim().length >= 6) {
-      setPhone(phoneDraft.trim());
+    const normalized = normalizeGhanaPhone(phoneDraft);
+    if (!/^\d{9}$/.test(normalized)) {
+      setFeedback({ ok: false, message: 'Enter a valid Ghana mobile number, for example 0241234567.' });
+      return;
     }
+    // The input is displayed after the fixed +233 prefix, so keep only the
+    // nine-digit national subscriber number even if the customer types 0.
+    setPhone(normalized);
+    setPhoneDraft(normalized);
+    setFeedback(null);
     setIsEditingPhone(false);
   };
 
@@ -231,7 +238,7 @@ export const DepositView: React.FC<DepositViewProps> = ({
     setIsSubmitting(true);
     setFeedback(null);
     try {
-      const res = await onWalletAction('deposit', numericAmount, selectedNetwork.label, `+233 ${phone}`);
+      const res = await onWalletAction('deposit', numericAmount, selectedNetwork.label, `+233${normalizeGhanaPhone(phone)}`);
       setFeedback(res);
       if (res.ok) {
         setAmountInput('');
@@ -338,7 +345,7 @@ export const DepositView: React.FC<DepositViewProps> = ({
                     autoFocus
                     value={phoneDraft}
                     onChange={(e) => setPhoneDraft(e.target.value)}
-                    placeholder="551234878"
+                    placeholder="241234567 or 0241234567"
                     className="h-8 flex-1 bg-transparent font-mono-num text-sm font-bold text-slate-900 focus:outline-none dark:text-white"
                   />
                   <button

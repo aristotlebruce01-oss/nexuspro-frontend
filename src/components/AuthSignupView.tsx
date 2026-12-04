@@ -250,7 +250,7 @@ export const AuthSignupView: React.FC<AuthSignupViewProps> = ({
                   required
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+233 55 123 4878"
+                  placeholder="0241234567 or +233241234567"
                   className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-900 focus:border-[#006B8F] focus:outline-none dark:border-white/10 dark:bg-[#0B0F17] dark:text-white"
                 />
               </div>
