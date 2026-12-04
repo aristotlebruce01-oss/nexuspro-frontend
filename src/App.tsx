@@ -1177,19 +1177,35 @@ export default function App() {
     try {
       if (type === 'deposit') {
         const storageKey = `nexuspro_shinobipay_attempt_${currentUser.id}`;
+        const fingerprintKey = `${storageKey}_fingerprint`;
+        // Reuse a key only when retrying the exact same request. A changed
+        // amount, network, currency, or payer number is a new deposit attempt
+        // and must receive a fresh idempotency key.
+        const requestFingerprint = JSON.stringify({
+          amount: Number(amount.toFixed(2)),
+          methodLabel: String(methodLabel).trim().toUpperCase(),
+          phoneOrRef: String(phoneOrRef).replace(/\\D/g, ''),
+          currency: String(currency).toUpperCase(),
+        });
+        let storedFingerprint = '';
+        let storedKey = '';
+        try {
+          storedFingerprint = window.localStorage.getItem(fingerprintKey) || '';
+          storedKey = window.localStorage.getItem(storageKey) || '';
+        } catch { /* local storage may be disabled */ }
         let depositIdempotencyKey = depositIdempotencyKeyRef.current;
-        if (!depositIdempotencyKey) {
-          try {
-            depositIdempotencyKey = window.localStorage.getItem(storageKey);
-          } catch { /* local storage may be disabled */ }
-        }
-        if (!depositIdempotencyKey) {
+        if (!depositIdempotencyKey || storedFingerprint !== requestFingerprint || !storedKey) {
           depositIdempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto
             ? crypto.randomUUID()
             : `np-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        } else {
+          depositIdempotencyKey = storedKey;
         }
         depositIdempotencyKeyRef.current = depositIdempotencyKey;
-        try { window.localStorage.setItem(storageKey, depositIdempotencyKey); } catch { /* best effort */ }
+        try {
+          window.localStorage.setItem(storageKey, depositIdempotencyKey);
+          window.localStorage.setItem(fingerprintKey, requestFingerprint);
+        } catch { /* best effort */ }
 
         const res = await apiRequest<{
           deposit: { id: string; providerReference?: string };
@@ -1226,7 +1242,7 @@ export default function App() {
         }
         if (res.status === 'completed' || res.status === 'failed') {
           depositIdempotencyKeyRef.current = null;
-          try { window.localStorage.removeItem(storageKey); } catch { /* best effort */ }
+          try { window.localStorage.removeItem(storageKey); window.localStorage.removeItem(`${storageKey}_fingerprint`); } catch { /* best effort */ }
         }
         return {
           ok: true,
@@ -1274,7 +1290,7 @@ export default function App() {
       if (type === 'deposit' && currentUser &&
           !(err instanceof Error && err.message.startsWith('Unable to reach the server'))) {
         depositIdempotencyKeyRef.current = null;
-        try { window.localStorage.removeItem(`nexuspro_shinobipay_attempt_${currentUser.id}`); } catch { /* best effort */ }
+        try { window.localStorage.removeItem(`nexuspro_shinobipay_attempt_${currentUser.id}`); window.localStorage.removeItem(`nexuspro_shinobipay_attempt_${currentUser.id}_fingerprint`); } catch { /* best effort */ }
       }
       return {
         ok: false,
@@ -1307,7 +1323,7 @@ export default function App() {
       if (status === 'completed' || status === 'failed') {
         depositIdempotencyKeyRef.current = null;
         if (storageKey) {
-          try { window.localStorage.removeItem(storageKey); } catch { /* best effort */ }
+          try { window.localStorage.removeItem(storageKey); window.localStorage.removeItem(`${storageKey}_fingerprint`); } catch { /* best effort */ }
         }
       }
       return { status, message: result.message };
