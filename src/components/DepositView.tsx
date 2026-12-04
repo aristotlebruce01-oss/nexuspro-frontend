@@ -14,9 +14,19 @@ interface DepositViewProps {
     amount: number,
     methodLabel: string,
     phoneOrRef: string
-  ) => Promise<{ ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> }> |
-    { ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> };
-  onVerifyDeposit: (depositId: string) => Promise<{ status: string; message?: string }>;
+  ) => Promise<{
+    ok: boolean; message: string; depositId?: string; status?: string;
+    nextAction?: Record<string, unknown>; httpStatus?: number;
+    errorCode?: string; retryAfterSeconds?: number;
+  }> | {
+    ok: boolean; message: string; depositId?: string; status?: string;
+    nextAction?: Record<string, unknown>; httpStatus?: number;
+    errorCode?: string; retryAfterSeconds?: number;
+  };
+  onVerifyDeposit: (depositId: string) => Promise<{
+    status: string; message?: string; network?: string; phone?: string;
+    expiresAt?: string; promptState?: string; pollAttempts?: number; actionType?: string;
+  }>;
   transactions: WalletTransaction[];
   onOpenAccountModal: () => void;
   firstDepositBonusEligible?: boolean;
@@ -122,7 +132,15 @@ export const DepositView: React.FC<DepositViewProps> = ({
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submitLock = useRef(false);
-  const [pendingPrompt, setPendingPrompt] = useState<{ depositId: string; fallback?: string } | null>(null);
+  const [pendingPrompt, setPendingPrompt] = useState<{
+    depositId: string; network?: string; phone?: string; startedAt: number; promptSent?: boolean;
+    expiresAt?: string; promptState?: string; pollAttempts?: number;
+  } | null>(null);
+  const pendingPromptRef = useRef(pendingPrompt);
+  const [promptElapsedSeconds, setPromptElapsedSeconds] = useState(0);
+  const [retryBlockedUntil, setRetryBlockedUntil] = useState<number | null>(null);
+  const [retryBlockedPhone, setRetryBlockedPhone] = useState('');
+  const [retryRemainingSeconds, setRetryRemainingSeconds] = useState(0);
   const verifyRef = useRef(onVerifyDeposit);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [isManualChecking, setIsManualChecking] = useState(false);
@@ -132,13 +150,48 @@ export const DepositView: React.FC<DepositViewProps> = ({
   }, [onVerifyDeposit]);
 
   useEffect(() => {
+    pendingPromptRef.current = pendingPrompt;
+  }, [pendingPrompt]);
+
+  useEffect(() => {
+    if (!pendingPrompt) {
+      setPromptElapsedSeconds(0);
+      return;
+    }
+    const updateElapsed = () => setPromptElapsedSeconds(
+      Math.max(0, Math.floor((Date.now() - pendingPrompt.startedAt) / 1000))
+    );
+    updateElapsed();
+    const timer = window.setInterval(updateElapsed, 1000);
+    return () => window.clearInterval(timer);
+  }, [pendingPrompt?.depositId, pendingPrompt?.startedAt]);
+
+  useEffect(() => {
+    if (!retryBlockedUntil) {
+      setRetryRemainingSeconds(0);
+      return;
+    }
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((retryBlockedUntil - Date.now()) / 1000));
+      setRetryRemainingSeconds(remaining);
+      if (remaining === 0) {
+        setRetryBlockedUntil(null);
+        setRetryBlockedPhone('');
+      }
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [retryBlockedUntil]);
+
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const returnedDepositId = params.get('deposit_id');
     const returnedReference = params.get('ref');
     const paymentLookup = returnedDepositId || returnedReference;
     const isPaymentReturn = params.get('payment_result') === '1' || Boolean(returnedReference);
     if (isPaymentReturn && paymentLookup) {
-      setPendingPrompt({ depositId: paymentLookup });
+      setPendingPrompt({ depositId: paymentLookup, startedAt: Date.now(), promptSent: false });
       setFeedback({ ok: true, message: 'We are confirming your payment. Do not pay again.' });
       params.delete('payment_result');
       params.delete('deposit_id');
@@ -150,35 +203,39 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
   useEffect(() => {
     if (!pendingPrompt) return;
-    let attempts = 0;
     let stopped = false;
+    let checking = false;
     const timer = window.setInterval(async () => {
-      if (stopped) return;
-      attempts += 1;
+      const current = pendingPromptRef.current;
+      if (stopped || !current || checking) return;
+      checking = true;
       try {
-        const result = await verifyRef.current(pendingPrompt.depositId);
+        const result = await verifyRef.current(current.depositId);
+        setPendingPrompt({
+          ...current,
+          network: result.network || current.network,
+          phone: result.phone || current.phone,
+          expiresAt: result.expiresAt || current.expiresAt,
+          promptState: result.promptState || current.promptState,
+          promptSent: current.promptSent || Boolean(result.promptState) || result.actionType === 'await_prompt',
+          pollAttempts: typeof result.pollAttempts === 'number' ? result.pollAttempts : current.pollAttempts,
+        });
         const status = result.status.toLowerCase();
         if (status === 'completed' || status === 'succeeded') {
           stopped = true;
           window.clearInterval(timer);
           setPendingPrompt(null);
           setFeedback({ ok: true, message: 'Payment confirmed. Your wallet has been updated.' });
-        } else if (status === 'failed' || status === 'cancelled' || status === 'canceled') {
+        } else if (status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'expired') {
           stopped = true;
           window.clearInterval(timer);
           setPendingPrompt(null);
-          setFeedback({ ok: false, message: result.message || 'The payment was not completed. You can start a new deposit.' });
-        } else if (attempts >= 225) {
-          stopped = true;
-          window.clearInterval(timer);
-          setFeedback({ ok: true, message: 'Still waiting for ShinobiPay confirmation. Do not make another payment yet; check your wallet activity shortly.' });
+          setFeedback({ ok: false, message: result.message || "The payment couldn't be completed. Please try again." });
         }
       } catch {
-        if (attempts >= 225) {
-          stopped = true;
-          window.clearInterval(timer);
-          setFeedback({ ok: true, message: 'We are still waiting for payment confirmation. Please do not retry until the transaction status is checked.' });
-        }
+        // A temporary status-check error never changes a pending payment into a failure.
+      } finally {
+        checking = false;
       }
     }, 4000);
     return () => {
@@ -217,6 +274,10 @@ export const DepositView: React.FC<DepositViewProps> = ({
     // nine-digit national subscriber number even if the customer types 0.
     setPhone(normalized);
     setPhoneDraft(normalized);
+    if (retryBlockedPhone && retryBlockedPhone !== normalized) {
+      setRetryBlockedUntil(null);
+      setRetryBlockedPhone('');
+    }
     setFeedback(null);
     setIsEditingPhone(false);
   };
@@ -224,6 +285,11 @@ export const DepositView: React.FC<DepositViewProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitLock.current || pendingPrompt) return;
+    const currentPhone = normalizeGhanaPhone(phone);
+    if (retryBlockedUntil && retryBlockedUntil > Date.now() && retryBlockedPhone === currentPhone) {
+      setFeedback({ ok: false, message: `Please wait ${Math.max(1, Math.ceil((retryBlockedUntil - Date.now()) / 60000))} minute(s) before trying again.` });
+      return;
+    }
     setFeedback(null);
     if (!Number.isFinite(numericAmount) || numericAmount < limits.min) {
       setFeedback({ ok: false, message: `Minimum deposit is ${formatMoney(limits.min, currency)}.` });
@@ -240,20 +306,34 @@ export const DepositView: React.FC<DepositViewProps> = ({
     try {
       const res = await onWalletAction('deposit', numericAmount, selectedNetwork.label, `+233${normalizeGhanaPhone(phone)}`);
       setFeedback(res);
+      if (!res.ok && (res.httpStatus === 402 || res.httpStatus === 429)) {
+        const defaultWait = res.errorCode === 'number_blocked' ? 60 * 60 : 5 * 60;
+        const waitSeconds = Math.max(1, res.retryAfterSeconds || defaultWait);
+        setRetryBlockedPhone(currentPhone);
+        setRetryBlockedUntil(Date.now() + waitSeconds * 1000);
+      }
       if (res.ok) {
         setAmountInput('');
         const actionType = String(res.nextAction?.type ?? '').toLowerCase();
         if (actionType === 'await_prompt' && res.depositId) {
           setPendingPrompt({
             depositId: res.depositId,
-            fallback: typeof res.nextAction?.ussd_fallback === 'string'
-              ? res.nextAction.ussd_fallback
-              : undefined,
+            network: String(res.nextAction?.network ?? selectedNetwork.label),
+            phone: String(res.nextAction?.phone ?? `+233${normalizeGhanaPhone(phone)}`),
+            startedAt: Date.now(),
+            promptSent: true,
+            expiresAt: typeof res.nextAction?.expiresAt === 'string' ? res.nextAction.expiresAt : undefined,
           });
-          setFeedback({
-            ok: true,
-            message: 'Payment request sent. Check your phone and approve the mobile-money prompt.',
+          setFeedback(null);
+        } else if ((res.status === 'unknown' || res.status === 'pending') && res.depositId) {
+          setPendingPrompt({
+            depositId: res.depositId,
+            network: selectedNetwork.label,
+            phone: `+233${normalizeGhanaPhone(phone)}`,
+            startedAt: Date.now(),
+            promptSent: false,
           });
+          setFeedback({ ok: true, message: 'We are confirming your payment with ShinobiPay. Do not pay again.' });
         }
       }
     } finally {
@@ -273,7 +353,7 @@ export const DepositView: React.FC<DepositViewProps> = ({
         setFeedback({ ok: true, message: 'Payment successful. Your wallet has been updated.' });
       } else if (status === 'failed' || status === 'expired' || status === 'reversed') {
         setPendingPrompt(null);
-        setFeedback({ ok: false, message: result.message || 'The payment could not be completed. You were not charged.' });
+        setFeedback({ ok: false, message: result.message || "The payment couldn't be completed. Please try again."  });
       } else {
         setFeedback({ ok: true, message: 'We are confirming your payment. Do not pay again.' });
       }
@@ -504,16 +584,40 @@ export const DepositView: React.FC<DepositViewProps> = ({
                   );
                 })}
               </div>
+              {currency === 'GHS' && Number.isFinite(numericAmount) && numericAmount > 0 && (
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  Total to approve (includes 2% fee): <strong className="font-mono-num text-slate-800 dark:text-slate-100">{formatMoney(Number((numericAmount * 1.02).toFixed(2)), currency)}</strong>
+                </p>
+              )}
             </div>
 
             {pendingPrompt && (
               <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
                 <div className="flex items-center gap-2 font-extrabold">
                   <Smartphone className="h-5 w-5" />
-                  Confirming your payment
+                  {pendingPrompt.promptSent ? 'Prompt sent — approve it on your phone' : 'Payment confirmation in progress'}
                 </div>
-                <p>We are confirming your payment with ShinobiPay. Do not pay again while this check is in progress.</p>
-                <p className="text-xs opacity-80">Your wallet is credited only after the server verifies the successful payment.</p>
+                 {pendingPrompt.promptSent && pendingPrompt.phone && <p className="text-xs">Prompt sent to {maskPhone(pendingPrompt.phone)}.</p>}
+                <p className="text-xs">
+                  Live status: {pendingPrompt.promptState || 'Waiting for approval'}. Do not pay again.
+                </p>
+                {pendingPrompt.expiresAt && Date.parse(pendingPrompt.expiresAt) <= Date.now() && (
+                  <p className="text-xs font-semibold">The prompt window has ended. ShinobiPay is still being checked; do not pay again.</p>
+                )}
+                {pendingPrompt.promptSent && promptElapsedSeconds >= 20 && /mtn/i.test(pendingPrompt.network || '') && (
+                  <p className="rounded-lg bg-amber-100/80 p-2 text-xs font-semibold dark:bg-amber-400/10">
+                    No prompt? Dial *170# on your phone, choose Mobile Money, and approve the pending payment.
+                  </p>
+                )}
+                {pendingPrompt.promptSent && promptElapsedSeconds >= 20 && /telecel|vodafone/i.test(pendingPrompt.network || '') && (
+                  <p className="rounded-lg bg-amber-100/80 p-2 text-xs font-semibold dark:bg-amber-400/10">
+                    No prompt? Dial *144# on your phone, choose Mobile Money, and approve the pending payment.
+                  </p>
+                )}
+                {pendingPrompt.expiresAt && Number.isFinite(Date.parse(pendingPrompt.expiresAt)) && (
+                  <p className="text-[11px] opacity-80">Prompt expiry: {new Date(pendingPrompt.expiresAt).toLocaleTimeString()}</p>
+                )}
+                <p className="text-xs opacity-80">Your wallet is credited only after ShinobiPay confirms success.</p>
                 <button type="button" onClick={handleCheckPaymentAgain} disabled={isManualChecking}
                   className="rounded-lg bg-[#00B4D8] px-4 py-2 text-xs font-bold text-[#061826] disabled:opacity-60">
                   {isManualChecking ? 'Checking…' : 'Check again'}
@@ -535,14 +639,14 @@ export const DepositView: React.FC<DepositViewProps> = ({
 
             <button
               type="submit"
-              disabled={isSubmitting || Boolean(pendingPrompt)}
+              disabled={isSubmitting || Boolean(pendingPrompt) || (retryRemainingSeconds > 0 && retryBlockedPhone === normalizeGhanaPhone(phone))}
               className={`h-12 w-full rounded-xl text-sm font-extrabold transition-colors cursor-pointer ${
                 isValidAmount && !isSubmitting && !pendingPrompt
                   ? 'bg-[#00B4D8] text-[#061826] hover:bg-[#22C7E8]'
                   : 'bg-[#E9EFF4] text-slate-500 hover:bg-[#DDE6EE] dark:bg-white/10 dark:text-slate-400 dark:hover:bg-white/15'
               }`}
             >
-              {isSubmitting ? 'Processing…' : pendingPrompt ? 'Awaiting payment approval…' : 'Deposit'}
+              {isSubmitting ? 'Processing…' : pendingPrompt ? 'Awaiting payment approval…' : retryRemainingSeconds > 0 && retryBlockedPhone === normalizeGhanaPhone(phone) ? `Try again in ${Math.floor(retryRemainingSeconds / 60)}:${String(retryRemainingSeconds % 60).padStart(2, '0')}` : 'Deposit'}
             </button>
           </form>
         </section>

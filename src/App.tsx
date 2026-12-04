@@ -1131,7 +1131,11 @@ export default function App() {
     amount: number,
     methodLabel: string,
     phoneOrRef: string
-  ): Promise<{ ok: boolean; message: string; depositId?: string; status?: string; nextAction?: Record<string, unknown> }> => {
+  ): Promise<{
+    ok: boolean; message: string; depositId?: string; status?: string;
+    nextAction?: Record<string, unknown>; httpStatus?: number;
+    errorCode?: string; retryAfterSeconds?: number;
+  }> => {
     if (!authToken || !currentUser) {
       return {
         ok: false,
@@ -1184,7 +1188,7 @@ export default function App() {
         const requestFingerprint = JSON.stringify({
           amount: Number(amount.toFixed(2)),
           methodLabel: String(methodLabel).trim().toUpperCase(),
-          phoneOrRef: String(phoneOrRef).replace(/\\D/g, ''),
+          phoneOrRef: String(phoneOrRef).replace(/\D/g, ''),
           currency: String(currency).toUpperCase(),
         });
         let storedFingerprint = '';
@@ -1232,8 +1236,21 @@ export default function App() {
         }
         const actionType = String(res.nextAction?.type ?? 'none').toLowerCase();
         const actionUrl = typeof res.nextAction?.url === 'string' ? res.nextAction.url : '';
-        // Path A is hosted checkout: use checkout_url even when next_action is
-        // await_prompt. The hosted page owns the customer approval experience.
+        // Mobile-money await_prompt stays on NexusPro so the customer sees the
+        // pending state, network-specific USSD fallback, and live status checks.
+        if (actionType === 'await_prompt') {
+          return {
+            ok: true,
+            message: 'Prompt sent — approve it on your phone.',
+            depositId: res.deposit?.id,
+            status: res.status,
+            nextAction: {
+              ...(res.nextAction || {}),
+              network: methodLabel,
+              phone: phoneOrRef,
+            },
+          };
+        }
         const destination = res.checkoutUrl || actionUrl;
         if (destination) {
           // Keep the idempotency key until the server confirms a terminal result.
@@ -1292,17 +1309,25 @@ export default function App() {
         depositIdempotencyKeyRef.current = null;
         try { window.localStorage.removeItem(`nexuspro_shinobipay_attempt_${currentUser.id}`); window.localStorage.removeItem(`nexuspro_shinobipay_attempt_${currentUser.id}_fingerprint`); } catch { /* best effort */ }
       }
+      const apiError = err as Error & { status?: number; data?: Record<string, unknown> };
+      const retrySeconds = Number(apiError.data?.retryAfterSeconds ?? apiError.data?.retry_after_seconds);
       return {
         ok: false,
         message:
           err instanceof Error
             ? err.message
-            : `${type === 'deposit' ? 'Deposit' : 'Withdrawal'} failed.`,
+            : (type === 'deposit' ? "The payment couldn't be completed. Please try again." : 'Withdrawal failed.'),
+        httpStatus: apiError.status,
+        errorCode: String(apiError.data?.code ?? ''),
+        retryAfterSeconds: Number.isFinite(retrySeconds) && retrySeconds > 0 ? retrySeconds : undefined,
       };
     }
   };
 
-  const handleVerifyDeposit = async (depositId: string): Promise<{ status: string; message?: string }> => {
+  const handleVerifyDeposit = async (depositId: string): Promise<{
+    status: string; message?: string; network?: string; phone?: string;
+    expiresAt?: string; promptState?: string; pollAttempts?: number; actionType?: string;
+  }> => {
     if (!authToken) return { status: 'pending', message: 'Sign in to check this payment.' };
     const storageKey = currentUser ? `nexuspro_shinobipay_attempt_${currentUser.id}` : '';
     try {
@@ -1311,6 +1336,15 @@ export default function App() {
         status?: string;
         message?: string;
         user?: AuthUser;
+        deposit?: {
+          methodLabel?: string;
+          phoneOrRef?: string;
+          providerNextAction?: Record<string, unknown>;
+          providerStatus?: string;
+        };
+        prompt_state?: string;
+        poll_attempts?: number;
+        expires_at?: string;
       }>(`/api/deposits/${encodeURIComponent(depositId)}/verify-provider`, {
         method: 'POST',
         token: authToken,
@@ -1326,7 +1360,17 @@ export default function App() {
           try { window.localStorage.removeItem(storageKey); window.localStorage.removeItem(`${storageKey}_fingerprint`); } catch { /* best effort */ }
         }
       }
-      return { status, message: result.message };
+      const nextAction = result.deposit?.providerNextAction || {};
+      return {
+        status,
+        message: result.message,
+        network: result.deposit?.methodLabel,
+        phone: result.deposit?.phoneOrRef,
+        expiresAt: String(nextAction.expiresAt || result.expires_at || ''),
+        promptState: String(result.prompt_state || ''),
+        actionType: String(nextAction.type || ''),
+        pollAttempts: typeof result.poll_attempts === 'number' ? result.poll_attempts : undefined,
+      };
     } catch (error) {
       return {
         status: 'pending',
