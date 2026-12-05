@@ -277,6 +277,27 @@ export default function App() {
         // ignore transient news fetch error
       });
 
+    // Paint admin-created fixtures from the lightweight endpoint first.
+    // The full state request below continues in the background for settlement.
+    apiRequest<{
+      matches: MatchEvent[];
+      boostedSpecials: BoostedSpecial[];
+      serverTime?: number;
+    }>('/api/sportsbook/quick-state')
+      .then((res) => {
+        if (Array.isArray(res.matches)) {
+          const quickMatches = res.matches.map((match) => ensureMatchMarkets(match));
+          matchesRef.current = quickMatches;
+          setMatches(quickMatches);
+        }
+        if (Array.isArray(res.boostedSpecials)) {
+          setBoostedSpecials(res.boostedSpecials);
+        }
+      })
+      .catch(() => {
+        // The authoritative state request below remains the fallback.
+      });
+
     apiRequest<{
       matches: MatchEvent[];
       boostedSpecials: BoostedSpecial[];

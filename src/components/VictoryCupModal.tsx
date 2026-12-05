@@ -105,9 +105,9 @@ export const VictoryCupModal: React.FC<VictoryCupModalProps> = ({ data, onClose 
           <div className="relative mx-auto my-4 flex h-48 w-48 items-center justify-center">
             <div className="pointer-events-none absolute inset-2 rounded-full bg-[radial-gradient(circle_at_center,rgba(245,158,11,0.28)_0%,rgba(245,158,11,0.06)_52%,transparent_75%)]" />
             <img
-              src="/assets/aistudio/EAE73234-A059-4204-A118-0440C1B8286E_323ded5e.png"
+              src="/assets/nexuspro-congratulations-cup.png"
               alt="Nexus Bet Congratulations Cup"
-              className="relative h-44 w-44 object-contain mix-blend-lighten select-none"
+              className="relative h-44 w-44 object-contain select-none drop-shadow-[0_8px_24px_rgba(245,158,11,0.24)]"
             />
           </div>
 
